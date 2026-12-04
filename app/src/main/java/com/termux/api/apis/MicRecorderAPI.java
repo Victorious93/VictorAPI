@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Locale;
 
 import static android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED;
 import static android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED;
@@ -51,7 +52,7 @@ public class MicRecorderAPI {
     public static class MicRecorderService extends Service implements MediaRecorder.OnInfoListener, MediaRecorder.OnErrorListener {
         protected static final int MIN_RECORDING_LIMIT = 1000;
 
-        // default max recording duration in seconds
+        // default max recording duration in milliseconds
         protected static final int DEFAULT_RECORDING_LIMIT = (1000 * 60 * 15);
 
         protected static MediaRecorder mediaRecorder;
@@ -135,7 +136,13 @@ public class MicRecorderAPI {
          */
         protected static void cleanupMediaRecorder() {
             if (isRecording) {
-                mediaRecorder.stop();
+                try {
+                    mediaRecorder.stop();
+                } catch (RuntimeException e) {
+                    // stop() throws if it is called before any valid audio data was captured, e.g.
+                    // when quitting right after starting. Do not let that skip reset()/release().
+                    Logger.logStackTraceWithMessage(LOG_TAG, "Failed to stop recording cleanly, output file may be unusable", e);
+                }
                 isRecording = false;
             }
             mediaRecorder.reset();
@@ -167,7 +174,7 @@ public class MicRecorderAPI {
         }
 
         protected static String getDefaultRecordingFilename() {
-            DateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss");
+            DateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US);
             Date date = new Date();
             return Environment.getExternalStorageDirectory().getAbsolutePath() + "/TermuxAudioRecording_" + dateFormat.format(date);
         }
@@ -222,7 +229,7 @@ public class MicRecorderAPI {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                     encoder_map.put("opus", MediaRecorder.AudioEncoder.OPUS);
 
-                Integer encoder = encoder_map.get(sencoder.toLowerCase());
+                Integer encoder = encoder_map.get(sencoder.toLowerCase(Locale.ROOT));
                 if (encoder == null)
                     encoder = MediaRecorder.AudioEncoder.AAC;
 

@@ -36,6 +36,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 public class CameraPhotoAPI {
@@ -98,6 +99,10 @@ public class CameraPhotoAPI {
                 @Override
                 public void onDisconnected(CameraDevice camera) {
                     Logger.logInfo(LOG_TAG, "onDisconnected() from camera");
+                    // The camera can no longer be used (e.g. another app took it). It must be closed
+                    // and the looper quit, otherwise Looper.loop() in takePicture() never returns and
+                    // the command hangs forever.
+                    closeCamera(camera, looper);
                 }
 
                 @Override
@@ -138,6 +143,10 @@ public class CameraPhotoAPI {
         List<Size> sizes = Arrays.asList(map.getOutputSizes(ImageFormat.JPEG));
         Size largest = Collections.max(sizes, bySize);
 
+        // Dummy preview texture, must be released together with its Surface. It is created only
+        // after the camera characteristics above were read, since those can throw.
+        final SurfaceTexture previewTexture = new SurfaceTexture(1);
+
         final ImageReader mImageReader = ImageReader.newInstance(largest.getWidth(), largest.getHeight(), ImageFormat.JPEG, 2);
         mImageReader.setOnImageAvailableListener(reader -> new Thread() {
             @Override
@@ -154,7 +163,7 @@ public class CameraPhotoAPI {
                     }
                 } finally {
                     mImageReader.close();
-                    releaseSurfaces(outputSurfaces);
+                    releaseSurfaces(outputSurfaces, previewTexture);
                     closeCamera(camera, looper);
                 }
             }
@@ -163,11 +172,10 @@ public class CameraPhotoAPI {
         outputSurfaces.add(imageReaderSurface);
 
         // create a dummy PreviewSurface
-        SurfaceTexture previewTexture = new SurfaceTexture(1);
         Surface dummySurface = new Surface(previewTexture);
         outputSurfaces.add(dummySurface);
 
-        camera.createCaptureSession(outputSurfaces, new CameraCaptureSession.StateCallback() {
+        final CameraCaptureSession.StateCallback sessionCallback = new CameraCaptureSession.StateCallback() {
             @Override
             public void onConfigured(final CameraCaptureSession session) {
                 try {
@@ -196,7 +204,7 @@ public class CameraPhotoAPI {
                 } catch (Exception e) {
                     Logger.logStackTraceWithMessage(LOG_TAG, "onConfigured() error in preview", e);
                     mImageReader.close();
-                    releaseSurfaces(outputSurfaces);
+                    releaseSurfaces(outputSurfaces, previewTexture);
                     closeCamera(camera, looper);
                 }
             }
@@ -205,10 +213,19 @@ public class CameraPhotoAPI {
             public void onConfigureFailed(CameraCaptureSession session) {
                 Logger.logError(LOG_TAG, "onConfigureFailed() error in preview");
                 mImageReader.close();
-                releaseSurfaces(outputSurfaces);
+                releaseSurfaces(outputSurfaces, previewTexture);
                 closeCamera(camera, looper);
             }
-        }, null);
+        };
+
+        try {
+            camera.createCaptureSession(outputSurfaces, sessionCallback, null);
+        } catch (CameraAccessException | RuntimeException e) {
+            // No callback will ever run to clean up, so do it here.
+            mImageReader.close();
+            releaseSurfaces(outputSurfaces, previewTexture);
+            throw e;
+        }
     }
 
     static void saveImage(final CameraDevice camera, CameraCaptureSession session, CaptureRequest request) throws CameraAccessException {
@@ -255,10 +272,10 @@ public class CameraPhotoAPI {
                 break;
             default:
                 Logger.logInfo(LOG_TAG,
-                        String.format("Default display has unknown rotation %d. Assuming 0 degrees.", deviceRotation));
+                        String.format(Locale.ROOT, "Default display has unknown rotation %d. Assuming 0 degrees.", deviceRotation));
                 deviceOrientation = 0;
         }
-        Logger.logInfo(LOG_TAG, String.format("Device orientation: %d degrees", deviceOrientation));
+        Logger.logInfo(LOG_TAG, String.format(Locale.ROOT, "Device orientation: %d degrees", deviceOrientation));
 
         int jpegOrientation;
         if (isFrontFacing) {
@@ -268,14 +285,16 @@ public class CameraPhotoAPI {
         }
         // Add an extra 360 because (-90 % 360) == -90 and Android won't accept a negative rotation.
         jpegOrientation = (jpegOrientation + 360) % 360;
-        Logger.logInfo(LOG_TAG, String.format("Returning JPEG orientation of %d degrees", jpegOrientation));
+        Logger.logInfo(LOG_TAG, String.format(Locale.ROOT, "Returning JPEG orientation of %d degrees", jpegOrientation));
         return jpegOrientation;
     }
 
-    static void releaseSurfaces(List<Surface> outputSurfaces) {
+    static void releaseSurfaces(List<Surface> outputSurfaces, SurfaceTexture previewTexture) {
         for (Surface outputSurface : outputSurfaces) {
             outputSurface.release();
         }
+        // Releasing the Surface does not release the SurfaceTexture that backs it.
+        previewTexture.release();
         Logger.logInfo(LOG_TAG, "surfaces released");
     }
 

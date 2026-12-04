@@ -5,7 +5,9 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.provider.Settings;
+import android.util.JsonWriter;
 import android.widget.Toast;
 
 import com.termux.api.apis.AudioAPI;
@@ -101,12 +103,24 @@ public class TermuxApiReceiver extends BroadcastReceiver {
                 break;
             case "Brightness":
                 if (!Settings.System.canWrite(context)) {
-                    TermuxApiPermissionActivity.checkAndRequestPermissions(context, intent, Manifest.permission.WRITE_SETTINGS);
+                    // WRITE_SETTINGS is a special permission that cannot be granted through a runtime
+                    // permission dialog, so do not go through checkAndRequestPermissions(). It also
+                    // already completes the command, which would make the noteDone() in the generic
+                    // error handler of onReceive() raise a second "called again" error notification.
+                    ResultReturner.returnData(this, intent, new ResultReturner.ResultJsonWriter() {
+                        @Override
+                        public void writeJson(JsonWriter out) throws Exception {
+                            out.beginObject().name("error").value("Please enable the \"Modify system settings\" " +
+                                "permission for Termux:API and run the command again").endObject();
+                        }
+                    });
                     Toast.makeText(context, "Please enable permission for Termux:API", Toast.LENGTH_LONG).show();
 
-                    // user must enable WRITE_SETTINGS permission this special way
-                    Intent settingsIntent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
-                    context.startActivity(settingsIntent);
+                    // user must enable WRITE_SETTINGS permission this special way. FLAG_ACTIVITY_NEW_TASK
+                    // is required since the context is not an Activity, otherwise the system throws
+                    // AndroidRuntimeException for apps that target Android >= 9.
+                    context.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.parse("package:" + context.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return;
                 }
                 BrightnessAPI.onReceive(this, context, intent);

@@ -53,7 +53,7 @@ public class CallLogAPI {
             int callTypeIndex = cur.getColumnIndex(CallLog.Calls.TYPE);
             int simTypeIndex = cur.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID);
 
-            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             out.beginArray();
 
             for (int j = 0, count = cur.getCount(); j < count; ++j) {
@@ -102,9 +102,9 @@ public class CallLogAPI {
 
         // only show hours if we have them
         if (hours > 0) {
-            result += String.format(Locale.getDefault(), "%02d:", hours);
+            result += String.format(Locale.ROOT, "%02d:", hours);
         }
-        result += String.format(Locale.getDefault(), "%02d:%02d", mins, secs);
+        result += String.format(Locale.ROOT, "%02d:%02d", mins, secs);
         return result;
     }
 }

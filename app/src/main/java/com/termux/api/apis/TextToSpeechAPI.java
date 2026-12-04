@@ -157,6 +157,17 @@ public class TextToSpeechAPI {
                             }
 
                             @Override
+                            public void onStop(String utteranceId, boolean interrupted) {
+                                // Called instead of onDone() when an utterance is dropped from the
+                                // queue, which would otherwise leave the wait loop below hanging.
+                                Logger.logInfo(LOG_TAG, "UtteranceProgressListener.onStop() called, interrupted=" + interrupted);
+                                synchronized (ttsDoneUtterancesCount) {
+                                    ttsDoneUtterancesCount.incrementAndGet();
+                                    ttsDoneUtterancesCount.notify();
+                                }
+                            }
+
+                            @Override
                             public void onDone(String utteranceId) {
                                 synchronized (ttsDoneUtterancesCount) {
                                     ttsDoneUtterancesCount.incrementAndGet();
@@ -186,8 +197,13 @@ public class TextToSpeechAPI {
                             String line;
                             while ((line = reader.readLine()) != null) {
                                 if (!line.isEmpty()) {
-                                    submittedUtterances++;
-                                    mTts.speak(line, TextToSpeech.QUEUE_ADD, params, utteranceId);
+                                    // Only wait for utterances that were actually queued, speak() reports
+                                    // failure to queue with ERROR and then no listener callback ever fires.
+                                    if (mTts.speak(line, TextToSpeech.QUEUE_ADD, params, utteranceId) == TextToSpeech.SUCCESS) {
+                                        submittedUtterances++;
+                                    } else {
+                                        Logger.logError(LOG_TAG, "tts.speak() failed to queue an utterance");
+                                    }
                                 }
                             }
                         }

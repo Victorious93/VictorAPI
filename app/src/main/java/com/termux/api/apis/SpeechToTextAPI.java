@@ -39,6 +39,8 @@ public class SpeechToTextAPI {
 
         protected SpeechRecognizer mSpeechRecognizer;
         final LinkedBlockingQueue<String> queueu = new LinkedBlockingQueue<>();
+        /** Set in onCreate() if the device has no speech recognition service. */
+        private boolean mRecognitionUnavailable;
 
         private static final String LOG_TAG = "SpeechToTextService";
 
@@ -61,7 +63,8 @@ public class SpeechToTextAPI {
                 public void onResults(Bundle results) {
                     List<String> recognitions = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     Logger.logError(LOG_TAG, "RecognitionListener#onResults(" + recognitions + ")");
-                    queueu.addAll(recognitions);
+                    // The list is documented as optional, a null here used to crash the app.
+                    if (recognitions != null) queueu.addAll(recognitions);
                 }
 
                 @Override
@@ -74,7 +77,7 @@ public class SpeechToTextAPI {
                     // Do nothing.
                     List<String> strings = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     Logger.logError(LOG_TAG, "RecognitionListener#onPartialResults(" + strings + ")");
-                    queueu.addAll(strings);
+                    if (strings != null) queueu.addAll(strings);
                 }
 
                 @Override
@@ -122,23 +125,13 @@ public class SpeechToTextAPI {
                 }
             });
 
-            PackageManager pm = context.getPackageManager();
-            List<ResolveInfo> installedList = pm.queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0);
-            boolean speechRecognitionInstalled = !installedList.isEmpty();
-
-            if (!speechRecognitionInstalled) {
-                // confirm
-// button
-// Install Button click handler
-                new AlertDialog.Builder(context).setMessage("For recognition it’s necessary to install \"Google Voice Search\"")
-                        .setTitle("Install Voice Search from Google Play?").setPositiveButton("Install", (dialog, which) -> {
-                            Intent installIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.voicesearch"));
-                            // setting flags to avoid going in application history (Activity call
-                            // stack)
-                            installIntent.setFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
-                            context.startActivity(installIntent);
-                        }).setNegativeButton("Cancel", null) // cancel button
-                        .create().show();
+            // This is a Service: an AlertDialog cannot be shown from it (no window token) and
+            // startActivity() without FLAG_ACTIVITY_NEW_TASK throws, so offering to install a
+            // recognizer from here used to crash the app. Report the problem to the command instead.
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                Logger.logError(LOG_TAG, "No speech recognition service is available on this device");
+                mRecognitionUnavailable = true;
+                return;
             }
 
             Intent recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -165,6 +158,10 @@ public class SpeechToTextAPI {
             ResultReturner.returnData(this, intent, new ResultReturner.WithInput() {
                 @Override
                 public void writeResult(PrintWriter out) throws Exception {
+                    if (mRecognitionUnavailable) {
+                        out.println("ERROR: No speech recognition service is available on this device");
+                        return;
+                    }
                     while (true) {
                         String s = queueu.take();
                         if (s == STOP_ELEMENT) {
