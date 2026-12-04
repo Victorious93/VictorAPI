@@ -12,6 +12,7 @@ import com.termux.shared.logger.Logger;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * API that enables playback of standard audio formats such as:
@@ -49,9 +50,9 @@ public class MediaPlayerAPI {
 
         // only show hours if we have them
         if (hours > 0) {
-            result += String.format("%02d:", hours);
+            result += String.format(Locale.ROOT, "%02d:", hours);
         }
-        result += String.format("%02d:%02d", mins, secs);
+        result += String.format(Locale.ROOT, "%02d:%02d", mins, secs);
         return result;
     }
 
@@ -188,7 +189,7 @@ public class MediaPlayerAPI {
 
                 if (hasTrack) {
                     String status = player.isPlaying() ? "Playing" : "Paused";
-                    result.message = String.format("Status: %s\nTrack: %s\nCurrent Position: %s", status, trackName, getPlaybackPositionString(player));
+                    result.message = String.format(Locale.ROOT, "Status: %s\nTrack: %s\nCurrent Position: %s", status, trackName, getPlaybackPositionString(player));
                 } else {
                     result.message = "No track currently!";
                 }
@@ -211,15 +212,20 @@ public class MediaPlayerAPI {
 
                 if (hasTrack) {
                     player.stop();
-                    player.reset();
                     hasTrack = false;
                 }
+                // Always start from the idle state. A previous play command whose prepare() failed
+                // leaves this shared player in the error state with hasTrack still false, and calling
+                // setDataSource() on it would throw an IllegalStateException on the main thread and
+                // crash the app.
+                player.reset();
 
                 try {
                     player.setDataSource(mediaFile.getCanonicalPath());
                     player.prepare();
-                } catch (IOException e) {
-                    result.error = e.getMessage();
+                } catch (IOException | RuntimeException e) {
+                    player.reset();
+                    result.error = e.getMessage() != null ? e.getMessage() : e.toString();
                     return result;
                 }
 
@@ -264,7 +270,7 @@ public class MediaPlayerAPI {
             public MediaCommandResult handle(MediaPlayer player, Context context, Intent intent) {
                 MediaCommandResult result = new MediaCommandResult();
                 if (hasTrack) {
-                    String positionString = String.format("Track: %s\nCurrent Position: %s", trackName, getPlaybackPositionString(player));
+                    String positionString = String.format(Locale.ROOT, "Track: %s\nCurrent Position: %s", trackName, getPlaybackPositionString(player));
 
                     if (player.isPlaying()) {
                         result.message = "Already playing track!\n" + positionString;

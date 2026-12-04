@@ -7,9 +7,12 @@ import android.location.LocationManager;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.util.JsonWriter;
+
+import androidx.core.location.LocationManagerCompat;
 
 import com.termux.api.TermuxApiReceiver;
 import com.termux.api.util.ResultReturner;
@@ -39,6 +42,14 @@ public class WifiAPI {
                     //noinspection deprecation - formatIpAddress is deprecated, but we only have a ipv4 address here:
                     out.name("ip").value(Formatter.formatIpAddress(info.getIpAddress()));
                     out.name("link_speed_mbps").value(info.getLinkSpeed());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // -1 if unknown, like link_speed_mbps.
+                        out.name("rx_link_speed_mbps").value(info.getRxLinkSpeedMbps());
+                        out.name("tx_link_speed_mbps").value(info.getTxLinkSpeedMbps());
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        out.name("wifi_standard").value(wifiStandardToString(info.getWifiStandard()));
+                    }
                     out.name("mac_address").value(info.getMacAddress());
                     out.name("network_id").value(info.getNetworkId());
                     out.name("rssi").value(info.getRssi());
@@ -53,13 +64,32 @@ public class WifiAPI {
 
     static boolean isLocationEnabled(Context context) {
         LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
-        return lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        // Checking only the GPS provider reported "Location needs to be enabled" on devices where
+        // location is on but GPS is not part of the selected mode (e.g. battery saving / network only).
+        return lm != null && LocationManagerCompat.isLocationEnabled(lm);
+    }
+
+    /**
+     * Human readable name of a {@code ScanResult.WIFI_STANDARD_*} / {@code WifiInfo#getWifiStandard()} value.
+     */
+    @SuppressLint("InlinedApi")
+    static String wifiStandardToString(int wifiStandard) {
+        switch (wifiStandard) {
+            case ScanResult.WIFI_STANDARD_LEGACY: return "802.11a/b/g";
+            case ScanResult.WIFI_STANDARD_11N: return "802.11n";
+            case ScanResult.WIFI_STANDARD_11AC: return "802.11ac";
+            case ScanResult.WIFI_STANDARD_11AX: return "802.11ax";
+            case ScanResult.WIFI_STANDARD_11AD: return "802.11ad";
+            case ScanResult.WIFI_STANDARD_11BE: return "802.11be";
+            default: return "unknown";
+        }
     }
 
     public static void onReceiveWifiScanInfo(TermuxApiReceiver apiReceiver, final Context context, final Intent intent) {
         Logger.logDebug(LOG_TAG, "onReceiveWifiScanInfo");
 
         ResultReturner.returnData(apiReceiver, intent, new ResultReturner.ResultJsonWriter() {
+            @SuppressLint("InlinedApi") // CHANNEL_WIDTH_320MHZ is a compile time constant, unknown widths fall through to "???".
             @Override
             public void writeJson(JsonWriter out) throws Exception {
                 WifiManager manager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -99,8 +129,14 @@ public class WifiAPI {
                             case ScanResult.CHANNEL_WIDTH_160MHZ:
                                 channelWidthMhz = "160";
                                 break;
+                            case ScanResult.CHANNEL_WIDTH_320MHZ:
+                                channelWidthMhz = "320";
+                                break;
                         }
                         out.name("channel_bandwidth_mhz").value(channelWidthMhz);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            out.name("wifi_standard").value(wifiStandardToString(scan.getWifiStandard()));
+                        }
                         if (channelWidth != ScanResult.CHANNEL_WIDTH_20MHZ) {
                             // centerFreq0 says "Not used if the AP bandwidth is 20 MHz".
                             out.name("center_frequency_mhz").value(scan.centerFreq0);

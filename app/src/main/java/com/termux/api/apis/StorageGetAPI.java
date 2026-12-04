@@ -94,10 +94,11 @@ public class StorageGetAPI {
             Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(resultData));
 
             super.onActivityResult(requestCode, resultCode, resultData);
-            if (resultCode == RESULT_OK) {
+            if (resultCode == RESULT_OK && resultData != null && resultData.getData() != null) {
                 Uri data = resultData.getData();
                 try {
                     try (InputStream in = getContentResolver().openInputStream(data)) {
+                        if (in == null) throw new IOException("Could not open " + data);
                         try (OutputStream out = new FileOutputStream(outputFile)) {
                             byte[] buffer = new byte[8192];
                             while (true) {

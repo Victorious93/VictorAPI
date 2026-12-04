@@ -22,14 +22,18 @@ public class BrightnessAPI {
             Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, auto?Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC:Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
         }
 
-        int brightness = intent.getIntExtra("brightness", 0);
+        // Only change the manual brightness if one was passed. `termux-brightness auto` only sends
+        // `auto`, and defaulting to 0 here used to overwrite the stored manual brightness with 0.
+        if (intent.hasExtra("brightness")) {
+            int brightness = intent.getIntExtra("brightness", 0);
 
-        if (brightness <= 0) {
-            brightness = 0;
-        } else if (brightness >= 255) {
-            brightness = 255;
+            if (brightness <= 0) {
+                brightness = 0;
+            } else if (brightness >= 255) {
+                brightness = 255;
+            }
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, brightness);
         }
-        Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, brightness);
         ResultReturner.noteDone(receiver, intent);
     }
 }

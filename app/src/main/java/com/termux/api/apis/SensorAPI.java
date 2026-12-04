@@ -22,6 +22,7 @@ import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.Semaphore;
 
 
@@ -289,13 +290,13 @@ public class SensorAPI {
                 // try to find matching sensors that were sent in request
                 for (String requestedSensor : requestedSensors) {
                     // ignore case
-                    requestedSensor = requestedSensor.toUpperCase();
+                    requestedSensor = requestedSensor.toUpperCase(Locale.ROOT);
 
                     Sensor shortestMatchSensor = null;
                     int shortestMatchSensorLength = Integer.MAX_VALUE;
 
                     for (Sensor availableSensor : availableSensors) {
-                        String sensorName = availableSensor.getName().toUpperCase();
+                        String sensorName = availableSensor.getName().toUpperCase(Locale.ROOT);
                         if (sensorName.contains(requestedSensor) && sensorName.length() < shortestMatchSensorLength) {
                             shortestMatchSensor = availableSensor;
                             shortestMatchSensorLength = sensorName.length();

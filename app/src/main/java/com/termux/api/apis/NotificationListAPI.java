@@ -9,6 +9,7 @@ import android.util.JsonWriter;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Locale;
 
 import com.termux.api.TermuxApiReceiver;
 import com.termux.api.util.ResultReturner;
@@ -46,7 +47,7 @@ public class NotificationListAPI {
             String packageName = "";
             String tag = "";
             String group = "";
-            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             String when = dateFormat.format(new Date(n.getNotification().when));
 
             if (n.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE) != null) {

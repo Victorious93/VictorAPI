@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.Locale;
 
 public class ShareAPI {
 
@@ -102,7 +103,7 @@ public class ShareAPI {
                     String fileExtension = fileName.substring(lastDotIndex + 1);
                     MimeTypeMap mimeTypes = MimeTypeMap.getSingleton();
                     // Lower casing makes it work with e.g. "JPG":
-                    contentTypeToUse = mimeTypes.getMimeTypeFromExtension(fileExtension.toLowerCase());
+                    contentTypeToUse = mimeTypes.getMimeTypeFromExtension(fileExtension.toLowerCase(Locale.ROOT));
                     if (contentTypeToUse == null) contentTypeToUse = "application/octet-stream";
                 } else {
                     contentTypeToUse = contentTypeExtra;

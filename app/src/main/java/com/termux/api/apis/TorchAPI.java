@@ -66,7 +66,7 @@ public class TorchAPI {
         String result = null;
 
         for (String id : cameraIdList) {
-            if (cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE)) {
+            if (Boolean.TRUE.equals(cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
                 result = id;
                 break;
             }

@@ -15,6 +15,7 @@ import com.termux.shared.logger.Logger;
 
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.List;
 
 public class SmsSendAPI {
 
@@ -27,7 +28,7 @@ public class SmsSendAPI {
             @RequiresPermission(allOf = { Manifest.permission.READ_PHONE_STATE, Manifest.permission.SEND_SMS })
             @Override
             public void writeResult(PrintWriter out) {
-                final SmsManager smsManager = getSmsManager(context,intent);
+                final SmsManager smsManager = getSmsManager(context, intent, out);
                 if(smsManager == null) return;
 
                 String[] recipients = intent.getStringArrayExtra("recipients");
@@ -40,6 +41,7 @@ public class SmsSendAPI {
 
                 if (recipients == null || recipients.length == 0) {
                     Logger.logError(LOG_TAG, "No recipient given");
+                    out.println("ERROR: No recipient given");
                 } else {
                     final ArrayList<String> messages = smsManager.divideMessage(inputString);
                     for (String recipient : recipients) {
@@ -51,7 +53,7 @@ public class SmsSendAPI {
     }
 
     @RequiresPermission(Manifest.permission.READ_PHONE_STATE)
-    static SmsManager getSmsManager(Context context, final Intent intent) {
+    static SmsManager getSmsManager(Context context, final Intent intent, PrintWriter out) {
         int slot = intent.getIntExtra("slot", -1);
         if(slot == -1) {
             return SmsManager.getDefault();
@@ -59,14 +61,20 @@ public class SmsSendAPI {
             SubscriptionManager sm = context.getSystemService(SubscriptionManager.class);
             if(sm == null) {
                 Logger.logError(LOG_TAG, "SubscriptionManager not supported");
+                out.println("ERROR: SubscriptionManager not supported");
                 return null;
             }
-            for(SubscriptionInfo si: sm.getActiveSubscriptionInfoList()) {
-                if(si.getSimSlotIndex() == slot) {
-                    return SmsManager.getSmsManagerForSubscriptionId(si.getSubscriptionId());
+            // getActiveSubscriptionInfoList() returns null if there is no active subscription.
+            List<SubscriptionInfo> subscriptions = sm.getActiveSubscriptionInfoList();
+            if (subscriptions != null) {
+                for(SubscriptionInfo si: subscriptions) {
+                    if(si.getSimSlotIndex() == slot) {
+                        return SmsManager.getSmsManagerForSubscriptionId(si.getSubscriptionId());
+                    }
                 }
             }
             Logger.logError(LOG_TAG, "Sim slot "+slot+" not found");
+            out.println("ERROR: Sim slot " + slot + " not found");
             return null;
         }
     }

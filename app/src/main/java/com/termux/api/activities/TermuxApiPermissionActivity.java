@@ -44,7 +44,7 @@ public class TermuxApiPermissionActivity extends Activity {
                     String errorMessage = "Please grant the following permission"
                             + (permissionsToRequest.size() > 1 ? "s" : "")
                             + " to use this command: "
-                            + TextUtils.join(" ,", permissionsToRequest);
+                            + TextUtils.join(", ", permissionsToRequest);
                     out.beginObject().name("error").value(errorMessage).endObject();
                 }
             });
@@ -72,7 +72,9 @@ public class TermuxApiPermissionActivity extends Activity {
 
         super.onResume();
         ArrayList<String> permissionValues = getIntent().getStringArrayListExtra(PERMISSIONS_EXTRA);
-        PermissionUtils.requestPermissions(this, permissionValues.toArray(new String[0]), 0);
+        if (permissionValues != null && !permissionValues.isEmpty()) {
+            PermissionUtils.requestPermissions(this, permissionValues.toArray(new String[0]), 0);
+        }
         finish();
     }
 
