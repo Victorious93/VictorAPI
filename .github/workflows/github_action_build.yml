@@ -63,6 +63,11 @@ jobs:
             exit_on_error "Build failed for '$RELEASE_VERSION_NAME' release with '$APK_VERSION_TAG' tag."
           fi
 
+          echo "Running unit tests"
+          if ! ./gradlew testDebugUnitTest; then
+            exit_on_error "Unit tests failed for '$RELEASE_VERSION_NAME' release."
+          fi
+
           echo "Validating APK file"
           if ! test -f "$APK_DIR_PATH/${APK_BASENAME_PREFIX}.apk"; then
             files_found="$(ls "$APK_DIR_PATH")"
