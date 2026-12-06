@@ -107,6 +107,8 @@ public class UsbAPI {
         public void onDestroy() {
             Logger.logDebug(LOG_TAG, "onDestroy");
 
+            // Let queued work finish, but do not keep the worker thread alive after the service is gone.
+            mThreadPoolExecutor.shutdown();
             super.onDestroy();
         }
 
@@ -135,8 +137,23 @@ public class UsbAPI {
 
 
 
-        protected void runPermissionAction(Intent intent) {
+        /**
+         * Run {@code task} on the worker thread. A task that throws used to vanish silently inside the
+         * discarded {@link java.util.concurrent.Future}, leaving the client waiting for a result forever.
+         */
+        private void submitGuarded(Intent intent, Runnable task) {
             mThreadPoolExecutor.submit(() -> {
+                try {
+                    task.run();
+                } catch (Throwable t) {
+                    Logger.logStackTraceWithMessage(LOG_TAG, "USB action failed", t);
+                    ResultReturner.returnData(this, intent, out -> out.append("Error: " + t + "\n"));
+                }
+            });
+        }
+
+        protected void runPermissionAction(Intent intent) {
+            submitGuarded(intent, () -> {
                 String deviceName = intent.getStringExtra("device");
 
                 Logger.logVerbose(LOG_TAG,"Running 'permission' action for device \"" + deviceName + "\"");
@@ -162,7 +179,7 @@ public class UsbAPI {
 
 
         protected void runOpenAction(Intent intent) {
-            mThreadPoolExecutor.submit(() -> {
+            submitGuarded(intent, () -> {
                 String deviceName = intent.getStringExtra("device");
 
                 Logger.logVerbose(LOG_TAG,"Running 'open' action for device \"" + deviceName + "\"");

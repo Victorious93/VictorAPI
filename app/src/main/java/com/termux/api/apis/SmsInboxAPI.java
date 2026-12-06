@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import static android.provider.Telephony.TextBasedSmsColumns.*;
@@ -139,7 +140,7 @@ public class SmsInboxAPI {
         // `THREAD_ID` is used to select messages for a conversation, so do not allow caller to pass it.
         if (messageSelection != null && messageSelection.matches("^(.*[ \t\n])?" + THREAD_ID + "[ \t\n].*$")) {
             throw new IllegalArgumentException(
-                    "The 'conversation-selection' cannot contain '" + THREAD_ID + "': `" + messageSelection + "`");
+                    "The 'message-selection' cannot contain '" + THREAD_ID + "': `" + messageSelection + "`");
         }
 
         conversationSortOrder = getSortOrder(conversationSortOrder, conversationOffset, conversationLimit);
@@ -233,7 +234,8 @@ public class SmsInboxAPI {
 
     @SuppressLint("SimpleDateFormat")
     private static void writeElement(Cursor c, JsonWriter out, Map<String, String> nameCache, Context context) throws IOException {
-        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        // Fixed locale: the default locale can yield non-ASCII digits (ar, fa) or a Buddhist calendar year (th).
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
         int index;
         int threadID = c.getInt(c.getColumnIndexOrThrow(THREAD_ID));
@@ -309,7 +311,6 @@ public class SmsInboxAPI {
                 messageCursor.moveToLast();
             }
 
-            new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
             Map<String, String> nameCache = new HashMap<>();
 
             out.beginArray();
@@ -327,6 +328,11 @@ public class SmsInboxAPI {
     }
 
     private static String getContactNameFromNumber(Map<String, String> cache, Context context, String number) {
+        // Messages such as drafts can have no address; Uri.withAppendedPath() throws on null.
+        if (number == null || number.isEmpty()) {
+            return null;
+        }
+
         if (cache.containsKey(number)) {
             return cache.get(number);
         }

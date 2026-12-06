@@ -15,7 +15,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -71,46 +73,60 @@ public class WallpaperAPI {
 
         protected void getWallpaperFromUrl(final Intent intent) {
             final String url = intent.getStringExtra("url");
-            Future<WallpaperResult> wallpaperDownload = getWallpaperDownloader(url);
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Future<WallpaperResult> wallpaperDownload = getWallpaperDownloader(executor, url);
 
             WallpaperResult result = new WallpaperResult();
 
             try {
                 result = wallpaperDownload.get(DOWNLOAD_TIMEOUT, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 Logger.logInfo(LOG_TAG, "Wallpaper download interrupted");
+                result.error = "Download interrupted!";
             } catch (ExecutionException e) {
-                result.error = "Unknown host!";
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                result.error = cause instanceof UnknownHostException ? "Unknown host!" :
+                        "Download failed: " + cause;
             } catch (TimeoutException e) {
                 result.error = "Connection timed out!";
             } finally {
+                // The executor thread is not a daemon and would otherwise live until the process dies.
+                wallpaperDownload.cancel(true);
+                executor.shutdownNow();
                 onWallpaperResult(intent, result);
             }
         }
 
-        protected Future<WallpaperResult> getWallpaperDownloader(final String url) {
-            return Executors.newSingleThreadExecutor().submit(() -> {
+        protected Future<WallpaperResult> getWallpaperDownloader(final ExecutorService executor, final String url) {
+            return executor.submit(() -> {
                 WallpaperResult wallpaperResult = new WallpaperResult();
                 String contentUrl = url;
 
+                // The app targets API 28, where cleartext HTTP is blocked by default, so a URL given
+                // without a scheme can only work over HTTPS.
                 if (!contentUrl.startsWith("http://") && !contentUrl.startsWith("https://")) {
-                    contentUrl = "http://" + url;
+                    contentUrl = "https://" + url;
                 }
                 HttpURLConnection connection = (HttpURLConnection) new URL(contentUrl).openConnection();
-                connection.connect();
+                // Without these a stalled server keeps this thread blocked long after the caller gave up.
+                connection.setConnectTimeout(DOWNLOAD_TIMEOUT * 1000);
+                connection.setReadTimeout(DOWNLOAD_TIMEOUT * 1000);
+                try {
+                    connection.connect();
 
-                String contentType = "" + connection.getHeaderField("Content-Type");
+                    String contentType = "" + connection.getHeaderField("Content-Type");
 
-                // prevent downloading invalid resource
-                if (!contentType.startsWith("image/")) {
-                    wallpaperResult.error = "Invalid mime type! Must be an image resource!";
-                } else {
-                    InputStream inputStream = connection.getInputStream();
-                    wallpaperResult.wallpaper = BitmapFactory.decodeStream(inputStream);
-
-                    if (inputStream != null) {
-                        inputStream.close();
+                    // prevent downloading invalid resource
+                    if (!contentType.startsWith("image/")) {
+                        wallpaperResult.error = "Invalid mime type! Must be an image resource!";
+                    } else {
+                        try (InputStream inputStream = connection.getInputStream()) {
+                            wallpaperResult.wallpaper = BitmapFactory.decodeStream(inputStream);
+                        }
                     }
+                } finally {
+                    connection.disconnect();
                 }
                 return wallpaperResult;
             });
@@ -119,6 +135,12 @@ public class WallpaperAPI {
         protected void onWallpaperResult(final Intent intent, WallpaperResult result) {
             Context context = getApplicationContext();
             WallpaperManager wallpaperManager = WallpaperManager.getInstance(context);
+
+            // A download that decoded to nothing (for example an SVG served as image/*) used to print a
+            // blank line as if it had worked.
+            if (result.wallpaper == null && result.error == null) {
+                result.error = "Error: Invalid image file!";
+            }
 
             if (result.wallpaper != null) {
                 try {

@@ -8,6 +8,7 @@ import android.nfc.NdefMessage;
 import android.nfc.NdefRecord;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
+import android.net.Uri;
 import android.nfc.tech.Ndef;
 import android.os.Bundle;
 import android.os.Parcelable;
@@ -19,6 +20,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.termux.api.util.PendingIntentUtils;
 import com.termux.api.util.ResultReturner;
 import com.termux.shared.logger.Logger;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 public class NfcAPI {
 
@@ -139,7 +143,9 @@ public class NfcAPI {
         protected void onPause() {
             Logger.logDebug(LOG_TAG, "onPause");
 
-            mAdapter.disableForegroundDispatch(this);
+            if (mAdapter != null) {
+                mAdapter.disableForegroundDispatch(this);
+            }
             super.onPause();
         }
 
@@ -206,9 +212,18 @@ public class NfcAPI {
             NdefRecord record = NdefRecord.createTextRecord("en", value);
             NdefMessage msg = new NdefMessage(new NdefRecord[]{record});
             Ndef ndef = Ndef.get(tag);
+            if (ndef == null) {
+                throw new IllegalStateException("The tag does not support NDEF");
+            }
             ndef.connect();
-            ndef.writeNdefMessage(msg);
-            ndef.close();
+            try {
+                if (!ndef.isWritable()) {
+                    throw new IllegalStateException("The tag is read-only");
+                }
+                ndef.writeNdefMessage(msg);
+            } finally {
+                ndef.close();
+            }
         }
 
 
@@ -231,6 +246,11 @@ public class NfcAPI {
                 onUnexpectedAction(out, "Wrong Technology","termux API support only NFEF Tag");
                 return;
             }
+            if (msgs == null || msgs.length == 0) {
+                // A blank but NDEF-formatted tag carries no message; msgs.length used to throw an NPE here.
+                onUnexpectedAction(out, "Empty Tag", "The tag does not contain an NDEF message");
+                return;
+            }
             NdefMessage[] nmsgs = new NdefMessage[msgs.length];
             if (msgs.length == 1) {
                 nmsgs[0] = (NdefMessage) msgs[0];
@@ -243,12 +263,7 @@ public class NfcAPI {
                             out.beginArray();
                         for (NdefRecord record: records){
                             out.beginObject();
-                            int pos = 1 + record.getPayload()[0];
-                            pos = (NdefRecord.TNF_WELL_KNOWN==record.getTnf())?(int)record.getPayload()[0]+1:0;
-                            int len = record.getPayload().length - pos;
-                            byte[] msg = new byte[len];
-                            System.arraycopy(record.getPayload(), pos, msg, 0, len);
-                            out.name("Payload").value(new String(msg));
+                            out.name("Payload").value(payloadText(record));
                             out.endObject();
                         }
                         if (records.length > 1)
@@ -279,6 +294,11 @@ public class NfcAPI {
                 onUnexpectedAction(out, "Wrong Technology","termux API support only NFEF Tag");
                 return;
             }
+            if (msgs == null || msgs.length == 0) {
+                // A blank but NDEF-formatted tag carries no message; msgs.length used to throw an NPE here.
+                onUnexpectedAction(out, "Empty Tag", "The tag does not contain an NDEF message");
+                return;
+            }
             NdefMessage[] nmsgs = new NdefMessage[msgs.length];
             out.beginObject();
             {
@@ -307,16 +327,12 @@ public class NfcAPI {
                             out.beginArray();
                         for (NdefRecord record : records) {
                             out.beginObject();
-                            out.name("type").value(new String(record.getType()));
+                            out.name("type").value(new String(record.getType(), StandardCharsets.UTF_8));
                             out.name("tnf").value(record.getTnf());
-                            if (records[0].toUri() != null) out.name("URI").value(record.toUri().toString());
+                            Uri recordUri = record.toUri();
+                            if (recordUri != null) out.name("URI").value(recordUri.toString());
                             out.name("mime").value(record.toMimeType());
-                            int pos = 1 + record.getPayload()[0];
-                            pos = (NdefRecord.TNF_WELL_KNOWN==record.getTnf())?(int)record.getPayload()[0]+1:0;
-                            int len = record.getPayload().length - pos;
-                            byte[] msg = new byte[len];
-                            System.arraycopy(record.getPayload(), pos, msg, 0, len);
-                            out.name("payload").value(new String(msg));
+                            out.name("payload").value(payloadText(record));
                             out.endObject();
                         }
                         if (records.length > 1) out.endArray();
@@ -325,6 +341,15 @@ public class NfcAPI {
 
             }
             out.endObject();
+        }
+
+        /** Text of a record's payload; URI records go through the framework's own prefix table. */
+        static String payloadText(NdefRecord record) {
+            if (record.getTnf() == NdefRecord.TNF_WELL_KNOWN && Arrays.equals(record.getType(), NdefRecord.RTD_URI)) {
+                Uri uri = record.toUri();
+                if (uri != null) return uri.toString();
+            }
+            return NdefPayloadDecoder.decode(record.getTnf(), record.getType(), record.getPayload());
         }
 
         protected void onUnexpectedAction(JsonWriter out,String error, String description) throws Exception {

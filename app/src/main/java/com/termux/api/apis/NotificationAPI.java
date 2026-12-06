@@ -102,6 +102,8 @@ public class NotificationAPI {
                 
                 if (channelName == null || channelName.equals("")) {
                     ResultReturner.returnData(apiReceiver, intent, out -> out.println("Cannot create a channel without a name."));
+                    // Without this the code went on to report a second result for the same command.
+                    return;
                 }
                 
                 NotificationChannel c = new NotificationChannel(channelId, channelName, priorityFromIntent(intent));
@@ -379,8 +381,18 @@ public class NotificationAPI {
         return null;
     }
 
+    /**
+     * Quote {@code input} as one POSIX shell word. Inside double quotes the shell still expands
+     * {@code $}, {@code `} and {@code \}, so all of them are escaped, not only the quote character:
+     * otherwise a reply such as {@code costs $5} is altered and {@code $(cmd)} would be executed.
+     */
     static CharSequence shellEscape(CharSequence input) {
-        return "\"" + input.toString().replace("\"", "\\\"") + "\"";
+        String escaped = input.toString()
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("$", "\\$")
+                .replace("`", "\\`");
+        return "\"" + escaped + "\"";
     }
 
     public static void onReceiveReplyToNotification(TermuxApiReceiver termuxApiReceiver,

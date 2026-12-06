@@ -53,6 +53,8 @@ public class ShareAPI {
                     break;
                 default:
                     Logger.logError(LOG_TAG, "Invalid action '" + actionExtra + "', using 'view'");
+                    // Without this the action stayed null and the share silently matched no app.
+                    intentAction = Intent.ACTION_VIEW;
                     break;
             }
         }
@@ -100,7 +102,8 @@ public class ShareAPI {
                 if (contentTypeExtra == null) {
                     String fileName = fileToShare.getName();
                     int lastDotIndex = fileName.lastIndexOf('.');
-                    String fileExtension = fileName.substring(lastDotIndex + 1);
+                    // A name without a dot has no extension; do not treat the whole name as one.
+                    String fileExtension = lastDotIndex < 0 ? "" : fileName.substring(lastDotIndex + 1);
                     MimeTypeMap mimeTypes = MimeTypeMap.getSingleton();
                     // Lower casing makes it work with e.g. "JPG":
                     contentTypeToUse = mimeTypes.getMimeTypeFromExtension(fileExtension.toLowerCase(Locale.ROOT));
@@ -157,7 +160,8 @@ public class ShareAPI {
                         value = file.getName();
                         break;
                     case MediaStore.MediaColumns.SIZE:
-                        value = (int) file.length();
+                        // MediaColumns.SIZE is a long; an int cast turns files over 2 GiB negative.
+                        value = file.length();
                         break;
                     case MediaStore.MediaColumns._ID:
                         value = 1;

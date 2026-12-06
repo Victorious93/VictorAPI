@@ -130,9 +130,16 @@ public class LocationAPI {
                             public void onLocationChanged(Location location) {
                                 try {
                                     synchronized (out) {
+                                        // A late callback after the request was finished must not write to a closed array.
+                                        if (locationMonitorStore.finished) {
+                                            return;
+                                        }
+
                                         if (REQUEST_UPDATES.equals(request) && !locationMonitorStore.responseReceived) {
                                             locationMonitorStore.responseReceived = true;
                                             out.beginArray();
+                                        } else if (REQUEST_ONCE.equals(request)) {
+                                            locationMonitorStore.responseReceived = true;
                                         }
 
                                         locationToJson(location, out);
@@ -160,6 +167,8 @@ public class LocationAPI {
                                 manager.requestLocationUpdates(provider, 5000, 1.f, locationListener, locationThread.getLooper());
                             }
                         } catch (Throwable t) {
+                            // The thread is only quit by the `finally` below, which is never reached from here.
+                            locationThread.quitSafely();
                             out.beginObject().name("API_ERROR").value("Failed to request location:\n" + Logger.getStackTraceString(t)).endObject();
                             return;
                         }
@@ -171,12 +180,18 @@ public class LocationAPI {
                         } catch (InterruptedException e) {
                         } finally {
                             synchronized (out) {
-                                if (REQUEST_UPDATES.equals(request) && locationMonitorStore.responseReceived) {
-                                    try {
+                                locationMonitorStore.finished = true;
+
+                                try {
+                                    if (REQUEST_UPDATES.equals(request) && locationMonitorStore.responseReceived) {
                                         out.endArray();
-                                    } catch (IOException e) {
-                                        Logger.logStackTraceWithMessage(LOG_TAG, "Failed to end output location updates array", e);
+                                    } else if (REQUEST_ONCE.equals(request) && !locationMonitorStore.responseReceived) {
+                                        // Without this the command exits with empty output and no hint why.
+                                        out.beginObject().name("API_ERROR")
+                                                .value("Timed out waiting for a location from the '" + provider + "' provider").endObject();
                                     }
+                                } catch (IOException e) {
+                                    Logger.logStackTraceWithMessage(LOG_TAG, "Failed to finish location output", e);
                                 }
 
                                 cleanUpLocationUpdates(manager, locationMonitorStore);
@@ -205,6 +220,7 @@ public class LocationAPI {
         public class LocationMonitorStore {
             public LocationListener locationListener;
             public boolean responseReceived;
+            public boolean finished;
         }
 
         protected void cleanUpLocationUpdates(LocationManager manager, LocationMonitorStore locationMonitorStore) {
