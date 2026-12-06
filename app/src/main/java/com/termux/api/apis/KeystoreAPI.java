@@ -48,7 +48,8 @@ public class KeystoreAPI {
     public static void onReceive(TermuxApiReceiver apiReceiver, Intent intent) {
         Logger.logDebug(LOG_TAG, "onReceive");
 
-        switch (intent.getStringExtra("command")) {
+        final String command = String.valueOf(intent.getStringExtra("command"));
+        switch (command) {
             case "list":
                 listKeys(apiReceiver, intent);
                 break;
@@ -63,6 +64,11 @@ public class KeystoreAPI {
                 break;
             case "verify":
                 verifyData(apiReceiver, intent);
+                break;
+            default:
+                // Without a result the client would wait for this command forever.
+                ResultReturner.returnData(apiReceiver, intent,
+                        out -> out.println("ERROR: Unknown keystore command '" + command + "'"));
                 break;
         }
     }
@@ -252,7 +258,12 @@ public class KeystoreAPI {
                 String algorithm = intent.getStringExtra("algorithm");
                 byte[] input = readStream(in);
 
-                PrivateKeyEntry key = (PrivateKeyEntry) getKeyStore().getEntry(alias, null);
+                Entry entry = getKeyStore().getEntry(alias, null);
+                if (!(entry instanceof PrivateKeyEntry)) {
+                    out.println("ERROR: No private key with alias '" + alias + "'");
+                    return;
+                }
+                PrivateKeyEntry key = (PrivateKeyEntry) entry;
                 Signature signature = Signature.getInstance(algorithm);
                 signature.initSign(key.getPrivateKey());
                 signature.update(input);
@@ -287,14 +298,28 @@ public class KeystoreAPI {
                 String alias = intent.getStringExtra("alias");
                 String algorithm = intent.getStringExtra("algorithm");
                 byte[] input = readStream(in);
-                File signatureFile = new File(intent.getStringExtra("signature"));
 
-                byte[] signatureData = new byte[(int) signatureFile.length()];
-                int read = new FileInputStream(signatureFile).read(signatureData);
-                if (signatureFile.length() != read) out.println(false);
+                String signaturePath = intent.getStringExtra("signature");
+                if (signaturePath == null) {
+                    out.println("ERROR: Missing 'signature' extra");
+                    return;
+                }
+
+                // Read the whole file and close it; a single read() may return less than the file size,
+                // and the old short-read branch printed "false" and then went on to print a second result.
+                byte[] signatureData;
+                try (FileInputStream signatureStream = new FileInputStream(new File(signaturePath))) {
+                    signatureData = readStream(signatureStream);
+                }
+
+                java.security.cert.Certificate certificate = getKeyStore().getCertificate(alias);
+                if (certificate == null) {
+                    out.println("ERROR: No key with alias '" + alias + "'");
+                    return;
+                }
 
                 Signature signature = Signature.getInstance(algorithm);
-                signature.initVerify(getKeyStore().getCertificate(alias).getPublicKey());
+                signature.initVerify(certificate.getPublicKey());
                 signature.update(input);
                 boolean verified = signature.verify(signatureData);
 

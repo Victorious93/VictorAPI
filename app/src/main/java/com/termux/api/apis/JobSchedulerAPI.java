@@ -54,7 +54,10 @@ public class JobSchedulerAPI {
             }
         }
         if (Build.VERSION.SDK_INT >= 28) {
-            description.add(String.format(Locale.ENGLISH, "(network: %s)", jobInfo.getRequiredNetwork().toString()));
+            // getRequiredNetwork() is null when the job has no network requirement (NETWORK_TYPE_NONE),
+            // which used to throw right after the job had been scheduled.
+            description.add(String.format(Locale.ENGLISH, "(network: %s)",
+                    jobInfo.getRequiredNetwork() == null ? "none" : jobInfo.getRequiredNetwork().toString()));
         }
 
         return String.format(Locale.ENGLISH, "Job %d: %s    %s", jobInfo.getId(), path,

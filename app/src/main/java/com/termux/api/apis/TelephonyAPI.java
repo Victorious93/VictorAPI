@@ -2,6 +2,7 @@ package com.termux.api.apis;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -417,7 +418,8 @@ public class TelephonyAPI {
 
         try {
             context.startActivity(callIntent);
-        } catch (SecurityException e) {
+        } catch (SecurityException | ActivityNotFoundException e) {
+            // ActivityNotFoundException: no dialer on the device. Uncaught it would kill the whole app process.
             Logger.logStackTraceWithMessage(LOG_TAG, "Exception in phone call", e);
         }
 
