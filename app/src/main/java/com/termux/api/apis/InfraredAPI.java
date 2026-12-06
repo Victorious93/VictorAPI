@@ -24,7 +24,7 @@ public class InfraredAPI {
             public void writeJson(JsonWriter out) throws Exception {
                 ConsumerIrManager irManager = (ConsumerIrManager) context.getSystemService(Context.CONSUMER_IR_SERVICE);
 
-                if (irManager.hasIrEmitter()) {
+                if (irManager != null && irManager.hasIrEmitter()) {
                     ConsumerIrManager.CarrierFrequencyRange[] ranges = irManager.getCarrierFrequencies();
                     if (ranges == null) {
                         out.beginObject().name("API_ERROR").value("Error communicating with the Consumer IR Service").endObject();
@@ -58,7 +58,7 @@ public class InfraredAPI {
                 int[] pattern = intent.getIntArrayExtra("pattern");
 
                 String error = null;
-                if (!irManager.hasIrEmitter()) {
+                if (irManager == null || !irManager.hasIrEmitter()) {
                     error = "No infrared emitter available";
                 } else if (carrierFrequency == -1) {
                     error = "Missing 'frequency' extra";
