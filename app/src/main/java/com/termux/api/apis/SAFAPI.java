@@ -80,6 +80,7 @@ public class SAFAPI {
         String method = intent.getStringExtra("safmethod");
         if (method == null) {
             Logger.logError(LOG_TAG, "safmethod extra null");
+            fail(apiReceiver, intent, "Missing 'safmethod' extra");
             return;
         }
         try {
@@ -110,10 +111,20 @@ public class SAFAPI {
                     break;
                 default:
                     Logger.logError(LOG_TAG, "Unrecognized safmethod: " + "'" + method + "'");
+                    fail(apiReceiver, intent, "Unrecognized safmethod '" + method + "'");
             }
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error in SAFAPI", e);
+            fail(apiReceiver, intent, e.toString());
         }
+    }
+
+    /**
+     * Report an error to the client. These paths only logged before, so the command never completed
+     * and the client waited for a result forever.
+     */
+    private static void fail(TermuxApiReceiver apiReceiver, Intent intent, String message) {
+        ResultReturner.returnData(apiReceiver, intent, out -> out.println("ERROR: " + message));
     }
     
     private static void getManagedDocumentTrees(TermuxApiReceiver apiReceiver, Context context, Intent intent) {
@@ -141,10 +152,12 @@ public class SAFAPI {
         String uri = intent.getStringExtra("uri");
         if (uri == null) {
             Logger.logError(LOG_TAG, "uri extra null");
+            fail(apiReceiver, intent, "Missing 'uri' extra");
             return;
         }
         DocumentFile f = DocumentFile.fromSingleUri(context, Uri.parse(uri));
         if (f == null) {
+            fail(apiReceiver, intent, "Not a valid document uri: " + uri);
             return;
         }
         writeDocumentFile(apiReceiver, context, intent, f);
@@ -154,11 +167,13 @@ public class SAFAPI {
         String treeURIString = intent.getStringExtra("treeuri");
         if (treeURIString == null) {
             Logger.logError(LOG_TAG, "treeuri extra null");
+            fail(apiReceiver, intent, "Missing 'treeuri' extra");
             return;
         }
         String name = intent.getStringExtra("filename");
         if (name == null) {
             Logger.logError(LOG_TAG, "filename extra null");
+            fail(apiReceiver, intent, "Missing 'filename' extra");
             return;
         }
         String mime = intent.getStringExtra("mimetype");
@@ -172,19 +187,24 @@ public class SAFAPI {
         } catch (IllegalArgumentException ignored) {}
         final String finalMime = mime;
         final String finalId = id;
-        ResultReturner.returnData(apiReceiver, intent, out -> 
-                out.println(DocumentsContract.createDocument(context.getContentResolver(), DocumentsContract.buildDocumentUriUsingTree(treeURI, finalId), finalMime, name).toString())
-        );
+        ResultReturner.returnData(apiReceiver, intent, out -> {
+            Uri created = DocumentsContract.createDocument(context.getContentResolver(),
+                    DocumentsContract.buildDocumentUriUsingTree(treeURI, finalId), finalMime, name);
+            // null means the provider refused; calling toString() on it threw an NPE with no useful message.
+            out.println(created == null ? "ERROR: Failed to create document '" + name + "'" : created.toString());
+        });
     }
     
     private static void readDocument(TermuxApiReceiver apiReceiver, Context context, Intent intent) {
         String uri = intent.getStringExtra("uri");
         if (uri == null) {
             Logger.logError(LOG_TAG, "uri extra null");
+            fail(apiReceiver, intent, "Missing 'uri' extra");
             return;
         }
         DocumentFile f = DocumentFile.fromSingleUri(context, Uri.parse(uri));
         if (f == null) {
+            fail(apiReceiver, intent, "Not a valid document uri: " + uri);
             return;
         }
         returnDocumentFile(apiReceiver, context, intent, f);
@@ -194,6 +214,7 @@ public class SAFAPI {
         String treeURIString = intent.getStringExtra("treeuri");
         if (treeURIString == null) {
             Logger.logError(LOG_TAG, "treeuri extra null");
+            fail(apiReceiver, intent, "Missing 'treeuri' extra");
             return;
         }
         Uri treeURI = Uri.parse(treeURIString);
@@ -223,6 +244,7 @@ public class SAFAPI {
         String uriString = intent.getStringExtra("uri");
         if (uriString == null) {
             Logger.logError(LOG_TAG, "uri extra null");
+            fail(apiReceiver, intent, "Missing 'uri' extra");
             return;
         }
         Uri docUri = treeUriToDocumentUri(Uri.parse(uriString));
@@ -240,6 +262,7 @@ public class SAFAPI {
         String uri = intent.getStringExtra("uri");
         if (uri == null) {
             Logger.logError(LOG_TAG, "uri extra null");
+            fail(apiReceiver, intent, "Missing 'uri' extra");
             return;
         }
         ResultReturner.returnData(apiReceiver, intent, out -> {
@@ -300,7 +323,8 @@ public class SAFAPI {
                 index = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
                 if (index >= 0) {
                     out.name("length");
-                    out.value(c.getInt(index));
+                    // Documents over 2 GiB made getInt() report a negative length.
+                    out.value(c.getLong(index));
                 }
             }
 
