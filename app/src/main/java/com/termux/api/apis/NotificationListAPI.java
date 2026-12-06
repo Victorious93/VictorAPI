@@ -35,7 +35,14 @@ public class NotificationListAPI {
 
     static void listNotifications(Context context, JsonWriter out) throws Exception {
         NotificationService notificationService = NotificationService.get();
-        StatusBarNotification[] notifications = notificationService.getActiveNotifications();
+        // The listener is only connected once the user has granted notification access.
+        StatusBarNotification[] notifications =
+                notificationService == null ? null : notificationService.getActiveNotifications();
+        if (notifications == null) {
+            out.beginObject().name("API_ERROR").value("Notification listener is not connected." +
+                    " Grant notification access to Termux:API in Android Settings and run the command again").endObject();
+            return;
+        }
 
         out.beginArray();
         for (StatusBarNotification n : notifications) {
