@@ -131,17 +131,27 @@ public class SensorAPI {
                 JSONArray sensorValuesArray = new JSONArray();
                 try {
                     semaphore.acquire();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+
+                // The semaphore must be released on every path. A JSONException used to skip the
+                // release, after which the next sensor event blocked the main thread (ANR) and the
+                // output writer blocked forever.
+                try {
                     for (int j = 0; j < sensorEvent.values.length; ++j) {
-                        sensorValuesArray.put(j, sensorEvent.values[j]);
+                        float value = sensorEvent.values[j];
+                        // JSON has no NaN or Infinity and JSONArray.put(int, double) throws for them.
+                        sensorValuesArray.put(j, isJsonNumber(value) ? (Object) Double.valueOf(value) : JSONObject.NULL);
                     }
                     JSONObject sensorInfo = new JSONObject();
                     sensorInfo.put("values", sensorValuesArray);
                     sensorReadout.put(sensorEvent.sensor.getName(), sensorInfo);
-                    semaphore.release();
                 } catch (JSONException e) {
                     Logger.logStackTraceWithMessage(LOG_TAG, "onSensorChanged error", e);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
+                } finally {
+                    semaphore.release();
                 }
             }
 
@@ -150,6 +160,34 @@ public class SensorAPI {
             public void onAccuracyChanged(Sensor sensor, int i) {
             }
         };
+
+        /** False for NaN and +/-Infinity, which cannot be represented in JSON. */
+        static boolean isJsonNumber(float value) {
+            return !Float.isNaN(value) && !Float.isInfinite(value);
+        }
+
+        /**
+         * Index in {@code availableNames} of the shortest name that contains {@code requested}
+         * (case-insensitive), or -1. A blank request matches nothing: it used to match every name and
+         * so silently registered the shortest-named sensor (e.g. for {@code a,,b}).
+         */
+        static int findShortestMatch(List<String> availableNames, String requested) {
+            if (requested == null || requested.trim().isEmpty()) {
+                return -1;
+            }
+
+            String needle = requested.toUpperCase(Locale.ROOT);
+            int bestIndex = -1;
+            int bestLength = Integer.MAX_VALUE;
+            for (int i = 0; i < availableNames.size(); ++i) {
+                String name = availableNames.get(i).toUpperCase(Locale.ROOT);
+                if (name.contains(needle) && name.length() < bestLength) {
+                    bestIndex = i;
+                    bestLength = name.length();
+                }
+            }
+            return bestIndex;
+        }
 
         protected static SensorCommandHandler getSensorCommandHandler(final String command) {
             switch (command == null ? "" : command) {
@@ -239,6 +277,14 @@ public class SensorAPI {
             @Override
             public SensorCommandResult handle(SensorManager sensorManager, Context context, Intent intent) {
                 SensorCommandResult result = new SensorCommandResult();
+
+                if (outputWriter != null) {
+                    // Only one stream exists. A second request used to re-register the sensors and then
+                    // never get an answer, so its client waited forever.
+                    result.message = "Sensor streaming is already running. Run termux-sensor -c to stop it first";
+                    return result;
+                }
+
                 result.type = ResultType.CONTINUOUS;
 
                 clearSensorValues();
@@ -288,22 +334,16 @@ public class SensorAPI {
             } else {
 
                 // try to find matching sensors that were sent in request
+                List<String> availableNames = new ArrayList<>();
+                for (Sensor availableSensor : availableSensors) {
+                    availableNames.add(availableSensor.getName());
+                }
+
                 for (String requestedSensor : requestedSensors) {
-                    // ignore case
-                    requestedSensor = requestedSensor.toUpperCase(Locale.ROOT);
+                    int matchIndex = findShortestMatch(availableNames, requestedSensor);
 
-                    Sensor shortestMatchSensor = null;
-                    int shortestMatchSensorLength = Integer.MAX_VALUE;
-
-                    for (Sensor availableSensor : availableSensors) {
-                        String sensorName = availableSensor.getName().toUpperCase(Locale.ROOT);
-                        if (sensorName.contains(requestedSensor) && sensorName.length() < shortestMatchSensorLength) {
-                            shortestMatchSensor = availableSensor;
-                            shortestMatchSensorLength = sensorName.length();
-                        }
-                    }
-
-                    if (shortestMatchSensor != null) {
+                    if (matchIndex >= 0) {
+                        Sensor shortestMatchSensor = availableSensors.get(matchIndex);
                         sensorManager.registerListener(sensorEventListener, shortestMatchSensor, SensorManager.SENSOR_DELAY_UI);
                         sensorsToListenTo.add(shortestMatchSensor);
                     }
@@ -409,9 +449,21 @@ public class SensorAPI {
                                     Logger.logInfo(LOG_TAG, "SensorOutputWriter interrupted: " + e.getMessage());
                                 }
                                 semaphore.acquire();
-                                writer.write(sensorReadout.toString(INDENTATION) + "\n");
-                                writer.flush();
-                                semaphore.release();
+                                try {
+                                    writer.write(sensorReadout.toString(INDENTATION) + "\n");
+                                    writer.flush();
+                                } finally {
+                                    semaphore.release();
+                                }
+
+                                // PrintWriter swallows IOExceptions; checkError() is how a closed client
+                                // (Ctrl-C on termux-sensor) shows up. Without this the writer ran on
+                                // forever and the next termux-sensor call was never served.
+                                if (writer.checkError()) {
+                                    Logger.logInfo(LOG_TAG, "SensorOutput client disconnected! Performing cleanup");
+                                    cleanup();
+                                    break;
+                                }
 
                                 if (++counter >= limit) {
                                     Logger.logInfo(LOG_TAG, "SensorOutput limit reached! Performing cleanup");
