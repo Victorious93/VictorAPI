@@ -119,6 +119,8 @@ public class DialogAPI {
                 InputResult result = new InputResult();
                 result.error = "Unknown Input Method: " + methodType;
                 postResult(context, result);
+                // Otherwise an empty activity stays on screen until the user backs out of it.
+                finish();
             }
         }
 
@@ -198,13 +200,17 @@ public class DialogAPI {
                 resultReturned = true;
             }
 
+            // The result is written on another thread while the dialog is still being dismissed on this
+            // one, and the dismiss listener changes `inputResult.code`; write a snapshot instead.
+            final InputResult snapshot = resultParam == null ? null : resultParam.copy();
+
             ResultReturner.returnData(context, getIntent(), new ResultReturner.ResultJsonWriter() {
 
                 @Override
                 public void writeJson(JsonWriter out) throws Exception {
                     out.beginObject();
 
-                    InputResult result = resultParam;
+                    InputResult result = snapshot;
                     if (result == null) {
                         result = new InputResult();
                         result.code = Dialog.BUTTON_NEGATIVE;
@@ -297,8 +303,26 @@ public class DialogAPI {
             public String text = "";
             public String error = "";
             public int code = 0;
-            public static int index = -1;
+            // Was `static`, so one dialog's selected index leaked into every later dialog result
+            // (e.g. a `text` dialog printed the index of an earlier `radio` choice).
+            public int index = -1;
             public List<Value> values = new ArrayList<>();
+
+            /** Independent copy, so a result being written on another thread cannot change under it. */
+            InputResult copy() {
+                InputResult copy = new InputResult();
+                copy.text = text;
+                copy.error = error;
+                copy.code = code;
+                copy.index = index;
+                for (Value value : values) {
+                    Value valueCopy = new Value();
+                    valueCopy.index = value.index;
+                    valueCopy.text = value.text;
+                    copy.values.add(valueCopy);
+                }
+                return copy;
+            }
         }
 
 
@@ -426,6 +450,10 @@ public class DialogAPI {
             int max;
             int counter;
 
+            // Set while the widget is built (from the base-class constructor) and reported by create().
+            // Deliberately has no initializer: that would run after the constructor and wipe the value.
+            String rangeError;
+
             TextView counterLabel;
 
             CounterInputMethod(AppCompatActivity activity) {
@@ -452,14 +480,19 @@ public class DialogAPI {
 
                 if (intent.hasExtra("input_range")) {
                     int[] values = intent.getIntArrayExtra("input_range");
-                    if (values.length != RANGE_LENGTH) {
-                        inputResult.error = "Invalid range! Must be 3 int values!";
-                        postCanceledResult();
-                        dismissDialog(dialog);
+                    if (values == null || values.length != RANGE_LENGTH) {
+                        // This runs from the InputDialog constructor, before create() has set
+                        // resultListener, so posting the result here threw a NullPointerException
+                        // instead of reporting the error. Only record it; create() reports it.
+                        rangeError = "Invalid range! Must be 3 int values!";
+                        min = DEFAULT_MIN;
+                        max = DEFAULT_MAX;
+                        counter = DEFAULT_MIN;
                     } else {
                         min = Math.min(values[0], values[1]);
                         max = Math.max(values[0], values[1]);
-                        counter = values[2];
+                        // A start value outside the range could never be brought back by the buttons.
+                        counter = Math.max(min, Math.min(max, values[2]));
                     }
                 } else {
                     min = DEFAULT_MIN;
@@ -469,6 +502,17 @@ public class DialogAPI {
                     counter = (DEFAULT_MAX - DEFAULT_MIN) /  2;
                 }
                 updateLabel();
+            }
+
+            @Override
+            public void create(AppCompatActivity activity, InputResultListener resultListener) {
+                if (rangeError != null) {
+                    this.resultListener = resultListener;
+                    inputResult.error = rangeError;
+                    postCanceledResult();
+                    return;
+                }
+                super.create(activity, resultListener);
             }
 
             @Override
@@ -600,7 +644,8 @@ public class DialogAPI {
 
             @Override
             String getResult() {
-                return String.format(Locale.getDefault(), "%02d:%02d", widgetView.getHour(), widgetView.getMinute());
+                // Fixed locale: the default one can print non-ASCII digits (ar, fa).
+                return String.format(Locale.ROOT, "%02d:%02d", widgetView.getHour(), widgetView.getMinute());
             }
 
             @Override
@@ -651,7 +696,7 @@ public class DialogAPI {
             String getResult() {
                 int radioIndex = radioGroup.indexOfChild(widgetView.findViewById(radioGroup.getCheckedRadioButtonId()));
                 RadioButton radioButton = (RadioButton) radioGroup.getChildAt(radioIndex);
-                InputResult.index = radioIndex;
+                inputResult.index = radioIndex;
                 return (radioButton != null) ? radioButton.getText().toString() : "";
             }
         }
@@ -783,8 +828,10 @@ public class DialogAPI {
 
             @Override
             String getResult() {
-                InputResult.index = widgetView.getSelectedItemPosition();
-                return widgetView.getSelectedItem().toString();
+                inputResult.index = widgetView.getSelectedItemPosition();
+                // No values means no selection; getSelectedItem() is null and toString() threw an NPE.
+                Object selected = widgetView.getSelectedItem();
+                return selected == null ? "" : selected.toString();
             }
 
             @Override
@@ -826,24 +873,40 @@ public class DialogAPI {
             @Override
             public void create(final AppCompatActivity activity, final InputResultListener resultListener) {
                 // Since we're using the microphone, we need to make sure we have proper permission
+                // Each failure must return: without it the code went on to build a dialog and a
+                // recognizer on an activity that was already finishing.
                 if (!TermuxApiPermissionActivity.checkAndRequestPermissions(activity, activity.getIntent(), Manifest.permission.RECORD_AUDIO)) {
                     activity.finish();
+                    return;
                 }
 
                 if (!hasSpeechRecognizer(activity)) {
                     Toast.makeText(activity, "No voice recognition found!", Toast.LENGTH_SHORT).show();
-                    activity.finish();
+                    inputResult.error = "No voice recognition found!";
+                    resultListener.onResult(inputResult);
+                    return;
                 }
 
-
                 Intent speechIntent = createSpeechIntent();
-                final SpeechRecognizer recognizer = createSpeechRecognizer(activity, resultListener);
+
+                // Releases the recognizer's service binding once there is a result; it was never
+                // destroyed before, which leaked a ServiceConnection on every use.
+                final SpeechRecognizer[] recognizerHolder = new SpeechRecognizer[1];
+                final InputResultListener releasingListener = result -> {
+                    if (recognizerHolder[0] != null) {
+                        recognizerHolder[0].destroy();
+                        recognizerHolder[0] = null;
+                    }
+                    resultListener.onResult(result);
+                };
+                final SpeechRecognizer recognizer = createSpeechRecognizer(activity, releasingListener);
+                recognizerHolder[0] = recognizer;
 
                 // create intermediate InputResultListener so that we can stop our speech listening
                 // if user hits the cancel button
                 DialogInterface.OnClickListener clickListener = getClickListener(result -> {
                     recognizer.stopListening();
-                    resultListener.onResult(result);
+                    releasingListener.onResult(result);
                 });
 
                 Dialog dialog = getDialogBuilder(activity, clickListener)
@@ -855,6 +918,33 @@ public class DialogAPI {
                 dialog.show();
 
                 recognizer.startListening(speechIntent);
+            }
+
+            /** Name of a SpeechRecognizer error code; codes this app does not know stay ERROR_UNKNOWN. */
+            static String describeError(int error) {
+                switch (error) {
+                    case SpeechRecognizer.ERROR_AUDIO:
+                        return "ERROR_AUDIO";
+                    case SpeechRecognizer.ERROR_CLIENT:
+                        return "ERROR_CLIENT";
+                    case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                        return "ERROR_INSUFFICIENT_PERMISSIONS";
+                    case SpeechRecognizer.ERROR_NETWORK:
+                        return "ERROR_NETWORK";
+                    case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                        return "ERROR_NETWORK_TIMEOUT";
+                    case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                        return "ERROR_SPEECH_TIMEOUT";
+                    // These three are the common ones and used to be reported as ERROR_UNKNOWN.
+                    case SpeechRecognizer.ERROR_NO_MATCH:
+                        return "ERROR_NO_MATCH";
+                    case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                        return "ERROR_RECOGNIZER_BUSY";
+                    case SpeechRecognizer.ERROR_SERVER:
+                        return "ERROR_SERVER";
+                    default:
+                        return "ERROR_UNKNOWN";
+                }
             }
 
             private boolean hasSpeechRecognizer(Context context) {
@@ -888,31 +978,7 @@ public class DialogAPI {
                      */
                     @Override
                     public void onError(int error) {
-                        String errorDescription;
-
-                        switch (error) {
-                            case SpeechRecognizer.ERROR_AUDIO:
-                                errorDescription = "ERROR_AUDIO";
-                                break;
-                            case SpeechRecognizer.ERROR_CLIENT:
-                                errorDescription = "ERROR_CLIENT";
-                                break;
-                            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                                errorDescription = "ERROR_INSUFFICIENT_PERMISSIONS";
-                                break;
-                            case SpeechRecognizer.ERROR_NETWORK:
-                                errorDescription = "ERROR_NETWORK";
-                                break;
-                            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                                errorDescription = "ERROR_NETWORK_TIMEOUT";
-                                break;
-                            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                                errorDescription = "ERROR_SPEECH_TIMEOUT";
-                                break;
-                            default:
-                                errorDescription = "ERROR_UNKNOWN";
-                                break;
-                        }
+                        String errorDescription = describeError(error);
                         inputResult.error = errorDescription;
                         listener.onResult(inputResult);
                     }
