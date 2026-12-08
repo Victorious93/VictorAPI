@@ -1,7 +1,7 @@
 # Victorious Framework — Living Guide for VictorAPI
 
 > Living document. Keep it in sync with every change to the project.
-> Last updated: 2026-12-06 (second sweep over the remaining API classes, branch `ccr-c93b34f9-vkqea9`).
+> Last updated: 2026-12-08 (third sweep: `DialogAPI` and `SensorAPI`, branch `ccr-c93b34f9-vkqea9`).
 
 Confidence labels used below: **[Certain]** established by execution or by reading the code,
 **[Likely]** strong inference from API documentation or code reading but not executed,
@@ -19,9 +19,10 @@ known to exist before this pass.
 | State | Items |
 |---|---|
 | Finished | **Pass 1 (PR #1, merged into `master`):** argument parser extracted and fixed (float / `--esa` / `--el`); Android-side bug fixes; locale hardening; Wi-Fi 7 + `wifi_standard` + rx/tx speed; unit tests and CI step |
-| Finished (pending review) | **Pass 2 (draft PR on this branch):** SMS, location, wallpaper, share, notification, keystore, job scheduler, telephony, SAF, USB and NFC fixes (section 6); three new test classes; suite is now 47 tests |
-| In progress | Review of the pass-2 pull request; **on-device verification** of every Android-side fix (see section 6) |
-| Deferred (proposed, not user-confirmed) | Lint errors listed in section 7; trailing-backslash string values; `SensorAPI` writer leak after client disconnect |
+| Finished | **Pass 2 (PR #2, merged into `master`):** SMS, location, wallpaper, share, notification, keystore, job scheduler, telephony, SAF, USB and NFC fixes; three new test classes |
+| Finished (pending review) | **Pass 3 (PR on this branch):** `DialogAPI` and `SensorAPI` fixes (section 6); two new test classes; suite is now 56 tests. Every API class in `apis/` has now been read at least once |
+| In progress | Review of the pass-3 pull request; **on-device verification** of every Android-side fix (see section 6) |
+| Deferred (proposed, not user-confirmed) | Lint errors listed in section 7; trailing-backslash string values |
 | Abandoned | none |
 
 ## 3. Generated artifacts
@@ -35,6 +36,8 @@ known to exist before this pass.
 | `app/src/test/java/com/termux/api/apis/NotificationShellEscapeTest.java` | 7 tests that round-trip hostile reply text through a real `/bin/sh` |
 | `app/src/main/java/com/termux/api/apis/NdefPayloadDecoder.java` | Android-free NDEF text/payload decoding used by `NfcAPI` |
 | `app/src/test/java/com/termux/api/apis/NdefPayloadDecoderTest.java` | 7 tests for the decoder (UTF-8, UTF-16, language length, URI, malformed) |
+| `app/src/test/java/com/termux/api/apis/DialogResultTest.java` | 3 tests: per-instance dialog `index`, result snapshot, speech error names |
+| `app/src/test/java/com/termux/api/apis/SensorNameMatchTest.java` | 6 tests: sensor name matching (case, blanks, Turkish locale) and JSON-safe values |
 | `VICTORIOUS_GUIDE.md` | This guide |
 
 ## 4. Architecture (as relevant to this pass)
@@ -106,6 +109,10 @@ known to exist before this pass.
 | SAF: every failure path answers; `COLUMN_SIZE` as long | Compiled only | [Likely] |
 | USB: exceptions in worker tasks are reported; executor shut down in `onDestroy` | Compiled only | [Likely] |
 | Telephony call: `ActivityNotFoundException` caught | Compiled only | [Likely] |
+| Dialog `InputResult.index` no longer static; result copied before it is written | 3 JUnit tests; with `index` static again 1 of 3 fails | [Certain] for the data handling; [Likely] that the copy removes the observed race |
+| Dialog: counter range error reported from `create()`, unknown method finishes, speech returns/destroys recognizer, spinner without values | Compiled only | [Likely] |
+| Sensor name matching: shortest match, blanks ignored, locale-independent | 6 JUnit tests; without the blank guard 1 of 6 fails | [Certain] |
+| Sensor: semaphore released in `finally`, NaN/Infinity written as `null`, writer stops on `checkError()`, second stream answered | Compiled only | [Likely] |
 
 **Nothing in this pass was run on a device or emulator.** "Compiled only" means `assembleDebug`
 passes, not that the behavior was observed.
@@ -118,9 +125,10 @@ passes, not that the behavior was observed.
   permission, lint cannot see that).
 - A string value that ends in a backslash can swallow the following arguments, because the closing
   quote is then treated as escaped. [Likely] A proper fix needs the client to escape backslashes.
-- `SensorAPI`: `PrintWriter` swallows broken-pipe errors, so after Ctrl-C the writer thread probably
-  keeps running until `termux-sensor -c`. [Likely] Not changed because the client's disconnect
-  behavior could not be checked.
+- `SensorAPI`: the writer now stops when `PrintWriter.checkError()` reports a closed client (pass 3). This
+  assumes that a write to a closed local socket raises an `IOException`; that was not observed on a device.
+- `DialogAPI`: rotating the screen cancels a dialog and returns code `-2` (the activity is recreated on purpose
+  and the old instance posts a cancel result). Left alone: it is the existing design, not a crash.
 - Dead code: `TorchAPI.legacyToggleTorch`, `SpeechToTextAPI.runFromActivity`, `KeystoreAPI.printErrorMessage`
   (the app's `minSdk` is 24, so the pre-Marshmallow branch can never run).
 - `--message-selection` for `termux-sms-list -c` is concatenated with `thread_id == '<id>'` without an `AND`, so the
@@ -130,7 +138,7 @@ passes, not that the behavior was observed.
 - Services started by `ResultReturner`-based APIs never call `stopSelf()`; the system stops them. A suspected
   per-command thread leak in `UsbService` was checked and is **not** real, because the one service instance is
   reused. Only the OS-recycle case remained, and `onDestroy` now shuts the executor down.
-- Not yet read: `DialogAPI` (1100+ lines) and the remainder of `SensorAPI`.
+- `DialogAPI` keeps the user-supplied `date_format` on the default locale on purpose (section 5).
 - 969 `UnusedResources` lint warnings (bundled icon set).
 
 ## 8. Maintenance procedures
@@ -157,7 +165,7 @@ class, record in section 6 how the change was verified.
 2. Decide on the deferred items and output quirks in sections 5 and 7.
 3. Confirm with the `termux-api-package` client source which extra types it sends through the
    socket path.
-4. Review `DialogAPI` and the rest of `SensorAPI`.
+4. Optional: Robolectric or instrumentation tests for the dialog and sensor service paths, which are only compiled today.
 
 ## 10. Future improvements
 
